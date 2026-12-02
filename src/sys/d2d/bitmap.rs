@@ -2,6 +2,7 @@
 //! premultiplied from a retained `Arc` copy (owned by the surface), so they
 //! can be re-uploaded lazily after a device loss.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -176,16 +177,22 @@ fn interpolation_mode(
     }
 }
 
-/// Converts straight-alpha RGBA to the premultiplied form Direct2D bitmaps use.
-fn premultiply(image: &RgbaImage) -> Vec<u8> {
-    let mut out = Vec::with_capacity(image.pixels.len());
+/// Converts straight-alpha RGBA to the premultiplied form Direct2D bitmaps
+/// use. An opaque image is already in that form and is used as it is: no
+/// second buffer for a photo, a cover or a rendered page.
+fn premultiply(image: &RgbaImage) -> Cow<'_, [u8]> {
     let (chunks, _) = image.pixels.as_chunks::<4>();
-    for &[r, g, b, a] in chunks {
-        let alpha = u32::from(a);
-        let channel = |c: u8| ((u32::from(c) * alpha + 127) / 255) as u8;
-        out.extend_from_slice(&[channel(r), channel(g), channel(b), a]);
+    if chunks.iter().all(|&[.., a]| a == u8::MAX) {
+        return Cow::Borrowed(&image.pixels);
     }
-    out
+    let mut out = image.pixels.clone();
+    for pixel in out.as_chunks_mut::<4>().0 {
+        let alpha = u32::from(pixel[3]);
+        for channel in &mut pixel[..3] {
+            *channel = ((u32::from(*channel) * alpha + 127) / 255) as u8;
+        }
+    }
+    Cow::Owned(out)
 }
 
 impl Target {
@@ -230,5 +237,33 @@ impl Target {
                 self.render.FillRectangle(&rect_f(dest), &brush);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn image(pixels: Vec<u8>) -> RgbaImage {
+        RgbaImage {
+            width: (pixels.len() / 4) as u32,
+            height: 1,
+            pixels,
+        }
+    }
+
+    #[test]
+    fn an_opaque_image_is_uploaded_without_a_copy() {
+        let opaque = image(vec![10, 20, 30, 255, 40, 50, 60, 255]);
+        assert!(matches!(premultiply(&opaque), Cow::Borrowed(p) if p == opaque.pixels));
+    }
+
+    #[test]
+    fn translucent_pixels_are_premultiplied() {
+        let translucent = image(vec![200, 100, 50, 255, 200, 100, 50, 128, 255, 255, 255, 0]);
+        assert_eq!(
+            &*premultiply(&translucent),
+            &[200, 100, 50, 255, 100, 50, 25, 128, 0, 0, 0, 0]
+        );
     }
 }

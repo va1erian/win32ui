@@ -203,6 +203,45 @@ fn image_pixels_round_trip() {
 }
 
 #[test]
+fn owned_translucent_image_blends_over_the_background() {
+    // Half-transparent mid grey: drawn without premultiplying it would come
+    // out lighter than the blend. Paint may run more than once, so each run
+    // hands over its own copy.
+    const GREY: u8 = 0x80;
+    const ALPHA: u8 = 0x80;
+    let image = RgbaImage {
+        width: 1,
+        height: 1,
+        pixels: vec![GREY, GREY, GREY, ALPHA],
+    };
+    let Some(captured) = run("win32ui.d2d.image_owned", move |canvas, bounds| {
+        let id = canvas.image_owned(image.clone());
+        canvas.draw_image(id, bounds, None, 1.0, Interpolation::Nearest);
+    }) else {
+        return;
+    };
+
+    let [r, g, b, _] = captured
+        .pixel(captured.width / 2, captured.height / 2)
+        .expect("in bounds");
+    let blend = |background: u8| {
+        (u32::from(GREY) * u32::from(ALPHA) + u32::from(background) * u32::from(0xFF - ALPHA))
+            / 0xFF
+    };
+    let expected = [
+        blend(BACKGROUND.r),
+        blend(BACKGROUND.g),
+        blend(BACKGROUND.b),
+    ];
+    for (got, want) in [r, g, b].into_iter().zip(expected) {
+        assert!(
+            u32::from(got).abs_diff(want) <= 2,
+            "a translucent pixel must be premultiplied and blended: got ({r}, {g}, {b}), want {expected:?}"
+        );
+    }
+}
+
+#[test]
 fn tiled_image_repeats() {
     let image = RgbaImage {
         width: 2,
