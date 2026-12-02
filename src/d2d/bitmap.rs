@@ -71,7 +71,7 @@ impl ImageCache {
 
     /// Uploads `image`, returning its id (evicting the least-recently-used
     /// images first if the cache is over budget).
-    pub(super) fn insert(&mut self, image: &RgbaImage) -> ImageId {
+    pub(super) fn insert(&mut self, image: Arc<RgbaImage>) -> ImageId {
         let id = ImageId(self.next_id);
         self.next_id += 1;
         let bytes = image.pixels.len();
@@ -79,7 +79,7 @@ impl ImageCache {
         self.images.insert(
             id,
             Entry {
-                data: Arc::new(image.clone()),
+                data: image,
                 bytes,
                 last_used,
             },
@@ -164,7 +164,18 @@ impl<'a> D2dCanvas<'a> {
     /// Uploads `image` and returns its [`ImageId`]. Uploads are cached on the
     /// surface and re-created lazily after a device loss.
     pub fn image(&mut self, image: &RgbaImage) -> ImageId {
-        self.surface.images.borrow_mut().insert(image)
+        self.surface
+            .images
+            .borrow_mut()
+            .insert(Arc::new(image.clone()))
+    }
+
+    /// Like [`image`](D2dCanvas::image), taking ownership of `image` instead
+    /// of copying it: for a caller that produced the pixels only to upload
+    /// them (a rendered page tile, a decoded picture), which saves a copy of
+    /// every byte.
+    pub fn image_owned(&mut self, image: RgbaImage) -> ImageId {
+        self.surface.images.borrow_mut().insert(Arc::new(image))
     }
 
     /// Draws the image (or a source rectangle of it) into `dest`, at `opacity`
@@ -237,19 +248,19 @@ mod tests {
     use super::*;
     use crate::capture::RgbaImage;
 
-    fn solid(width: u32, height: u32, byte: u8) -> RgbaImage {
-        RgbaImage {
+    fn solid(width: u32, height: u32, byte: u8) -> Arc<RgbaImage> {
+        Arc::new(RgbaImage {
             width,
             height,
             pixels: vec![byte; (width * height * 4) as usize],
-        }
+        })
     }
 
     #[test]
     fn clear_drops_every_retained_image_and_its_bytes() {
         let mut cache = ImageCache::new();
-        let first = cache.insert(&solid(4, 4, 0x11));
-        let second = cache.insert(&solid(2, 2, 0x22));
+        let first = cache.insert(solid(4, 4, 0x11));
+        let second = cache.insert(solid(2, 2, 0x22));
         assert!(cache.bytes > 0);
         assert!(cache.touch(first).is_some());
 
@@ -260,7 +271,7 @@ mod tests {
         assert!(cache.touch(second).is_none());
         // Ids stay unique across the clear, so a stale id never aliases a new
         // upload.
-        let third = cache.insert(&solid(1, 1, 0x33));
+        let third = cache.insert(solid(1, 1, 0x33));
         assert_ne!(third, first);
         assert_ne!(third, second);
     }
@@ -268,12 +279,12 @@ mod tests {
     #[test]
     fn merge_new_adds_uploads_and_keeps_what_the_other_cache_dropped() {
         let mut window = ImageCache::new();
-        let kept = window.insert(&solid(2, 2, 0x11));
-        let forgotten = window.insert(&solid(2, 2, 0x22));
+        let kept = window.insert(solid(2, 2, 0x11));
+        let forgotten = window.insert(solid(2, 2, 0x22));
 
         let mut offscreen = window.clone();
         offscreen.forget(forgotten);
-        let uploaded = offscreen.insert(&solid(3, 3, 0x33));
+        let uploaded = offscreen.insert(solid(3, 3, 0x33));
 
         window.merge_new(&offscreen);
 
@@ -285,7 +296,7 @@ mod tests {
         );
         assert_eq!(window.bytes, (2 * 2 + 2 * 2 + 3 * 3) * 4);
         // The counter moved past the offscreen upload, so ids stay unique.
-        let next = window.insert(&solid(1, 1, 0x44));
+        let next = window.insert(solid(1, 1, 0x44));
         assert!(![kept, forgotten, uploaded].contains(&next));
     }
 }
