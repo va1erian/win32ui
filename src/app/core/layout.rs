@@ -78,6 +78,21 @@ impl<M> Core<M> {
         self.relayout_at(sys::dpi::window_dpi(hwnd));
     }
 
+    /// Lays the tree out again and repaints the whole window before returning.
+    ///
+    /// For a live drag (a split divider): every mouse move relayouts, and a
+    /// repaint that waits for `WM_PAINT` only comes once the moves stop, so
+    /// the frames in between show children at their new positions over the
+    /// stale pixels they left behind. Must not be called while any state a
+    /// paint handler reads is borrowed.
+    pub(crate) fn relayout_and_paint(&self) {
+        self.relayout();
+        let hwnd = self.hwnd.get();
+        if !hwnd.is_null() {
+            sys::window::paint_now(hwnd);
+        }
+    }
+
     /// Lays the tree out again at `dpi` (used on `WM_DPICHANGED`, where the
     /// message carries the new value).
     pub(crate) fn relayout_with_dpi(&self, dpi: u32) {
