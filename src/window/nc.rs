@@ -32,6 +32,10 @@ struct Entry {
     top_bar: i32,
     /// The strip menu's item rectangles in client coordinates.
     menu_items: Vec<Rect>,
+    /// The frame extension last handed to DWM, so an unchanged one is not
+    /// re-applied (which drops the material surface's content until the next
+    /// paint).
+    frame_extent: Option<FrameExtent>,
 }
 
 thread_local! {
@@ -174,6 +178,28 @@ pub(crate) fn is_caption_interactive(child: Hwnd) -> bool {
     INTERACTIVE.with(|set| set.borrow().contains(&child.raw()))
 }
 
+/// A frame extension as applied to DWM: the top and bottom margins in device
+/// pixels, and the show state they were applied in (DWM rebuilds the frame
+/// when a window is minimized, maximized or restored, so a state change must
+/// re-apply even unchanged margins).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct FrameExtent {
+    pub(crate) top: i32,
+    pub(crate) bottom: i32,
+    pub(crate) maximized: bool,
+    pub(crate) minimized: bool,
+}
+
+/// Records `extent` as the frame extension applied to `window`, returning
+/// whether it differs from the previous one (so the caller must apply it).
+pub(crate) fn swap_frame_extent(window: Hwnd, extent: FrameExtent) -> bool {
+    WINDOWS.with(|map| {
+        let mut map = map.borrow_mut();
+        let entry = map.entry(window.raw()).or_default();
+        entry.frame_extent.replace(extent) != Some(extent)
+    })
+}
+
 /// Drops all extended-title-bar state for a destroyed window.
 pub(crate) fn forget_window(window: Hwnd) {
     WINDOWS.with(|map| {
@@ -182,4 +208,58 @@ pub(crate) fn forget_window(window: Hwnd) {
     INTERACTIVE.with(|set| {
         set.borrow_mut().remove(&window.raw());
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn extent(top: i32, maximized: bool, minimized: bool) -> FrameExtent {
+        FrameExtent {
+            top,
+            bottom: 24,
+            maximized,
+            minimized,
+        }
+    }
+
+    #[test]
+    fn an_unchanged_frame_extent_is_not_reapplied() {
+        let window = Hwnd::from_raw(0x5157_0001);
+        assert!(swap_frame_extent(window, extent(80, false, false)));
+        assert!(
+            !swap_frame_extent(window, extent(80, false, false)),
+            "a live resize step with the same margins must not hit DWM"
+        );
+        assert!(swap_frame_extent(window, extent(96, false, false)));
+        forget_window(window);
+    }
+
+    #[test]
+    fn a_show_state_change_reapplies_the_same_margins() {
+        let window = Hwnd::from_raw(0x5157_0002);
+        assert!(swap_frame_extent(window, extent(80, false, false)));
+        assert!(
+            swap_frame_extent(window, extent(80, false, true)),
+            "minimized"
+        );
+        assert!(
+            swap_frame_extent(window, extent(80, false, false)),
+            "restored"
+        );
+        assert!(
+            swap_frame_extent(window, extent(80, true, false)),
+            "maximized"
+        );
+        forget_window(window);
+    }
+
+    #[test]
+    fn a_forgotten_window_applies_its_first_extent_again() {
+        let window = Hwnd::from_raw(0x5157_0003);
+        assert!(swap_frame_extent(window, extent(80, false, false)));
+        forget_window(window);
+        assert!(swap_frame_extent(window, extent(80, false, false)));
+        forget_window(window);
+    }
 }

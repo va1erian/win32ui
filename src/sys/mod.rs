@@ -46,6 +46,7 @@ pub(crate) mod monitor;
 pub(crate) mod nc;
 pub(crate) mod no_activate;
 pub(crate) mod proxy;
+pub(crate) mod redraw;
 pub(crate) mod scroll;
 pub(crate) mod tabs;
 pub(crate) mod taskdialog;
