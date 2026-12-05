@@ -25,6 +25,7 @@ pub(crate) mod dnd;
 pub(crate) mod dpi;
 pub(crate) mod dwm;
 pub(crate) mod edit;
+pub(crate) mod edit_center;
 pub(crate) mod first_show;
 pub(crate) mod fullscreen;
 pub(crate) mod gdi;

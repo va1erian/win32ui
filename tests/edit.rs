@@ -191,3 +191,167 @@ fn multi_line_client_edge_follows_theme() {
         "multi-line client edge did not follow theme correctly"
     );
 }
+
+/// The client area of `hwnd` relative to its window rectangle: `(top gap,
+/// client height, bottom gap)`, in pixels.
+fn vertical_geometry(hwnd: win32ui::Hwnd) -> (i32, i32, i32) {
+    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::Graphics::Gdi::MapWindowPoints;
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect};
+
+    let hwnd = HWND(hwnd.raw() as *mut c_void);
+    let (mut window, mut client) = (RECT::default(), RECT::default());
+    let mut corners = [POINT::default(); 2];
+    // SAFETY: the rectangles and corners are valid out-pointers for a live
+    // window; the client corners are mapped to screen coordinates.
+    unsafe {
+        GetWindowRect(hwnd, &mut window).expect("window rect");
+        GetClientRect(hwnd, &mut client).expect("client rect");
+        corners[1] = POINT {
+            x: client.right,
+            y: client.bottom,
+        };
+        MapWindowPoints(Some(hwnd), None, &mut corners);
+    }
+    (
+        corners[0].y - window.top,
+        client.bottom,
+        window.bottom - corners[1].y,
+    )
+}
+
+/// The height of one line of `hwnd`'s font, in pixels.
+fn font_line_height(hwnd: win32ui::Hwnd) -> i32 {
+    use windows::Win32::Graphics::Gdi::{
+        GetDC, GetTextMetricsW, HFONT, ReleaseDC, SelectObject, TEXTMETRICW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, WM_GETFONT};
+
+    let hwnd = HWND(hwnd.raw() as *mut c_void);
+    // SAFETY: the DC is released below and the edit's font is selected only
+    // for the metrics query.
+    unsafe {
+        let font = HFONT(SendMessageW(hwnd, WM_GETFONT, None, None).0 as *mut c_void);
+        let dc = GetDC(Some(hwnd));
+        let previous = SelectObject(dc, font.into());
+        let mut metrics = TEXTMETRICW::default();
+        let _ = GetTextMetricsW(dc, &mut metrics);
+        SelectObject(dc, previous);
+        ReleaseDC(Some(hwnd), dc);
+        metrics.tmHeight
+    }
+}
+
+/// Prints `hwnd`'s frame (`WM_PRINT` with `PRF_NONCLIENT`) into a zeroed
+/// top-down 32-bpp DIB and returns its size and `0x00RRGGBB` pixels.
+fn print_frame(hwnd: win32ui::Hwnd) -> (i32, i32, Vec<u32>) {
+    use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS,
+        DeleteDC, DeleteObject, SelectObject,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, PRF_NONCLIENT, SendMessageW, WM_PRINT,
+    };
+
+    let hwnd = HWND(hwnd.raw() as *mut c_void);
+    let mut window = RECT::default();
+    // SAFETY: `window` is a valid out-pointer for a live window.
+    unsafe { GetWindowRect(hwnd, &mut window).expect("window rect") };
+    let (width, height) = (window.right - window.left, window.bottom - window.top);
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: core::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    // SAFETY: the DIB and memory DC are created, used and freed here; `bits`
+    // points at `width * height` pixels while the DIB lives.
+    unsafe {
+        let dc = CreateCompatibleDC(None);
+        let mut bits = core::ptr::null_mut();
+        let dib = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+            .expect("dib section");
+        let previous = SelectObject(dc, dib.into());
+        SendMessageW(
+            hwnd,
+            WM_PRINT,
+            Some(WPARAM(dc.0 as usize)),
+            Some(LPARAM(PRF_NONCLIENT as isize)),
+        );
+        let pixels = std::slice::from_raw_parts(bits as *const u32, (width * height) as usize)
+            .iter()
+            .map(|pixel| pixel & 0x00FF_FFFF)
+            .collect();
+        SelectObject(dc, previous);
+        let _ = DeleteObject(dib.into());
+        let _ = DeleteDC(dc);
+        (width, height, pixels)
+    }
+}
+
+/// `COLOR_WINDOWFRAME` as a DIB pixel (`0x00RRGGBB`).
+fn window_frame_pixel() -> u32 {
+    use windows::Win32::Graphics::Gdi::{COLOR_WINDOWFRAME, GetSysColor};
+
+    // SAFETY: `GetSysColor` only reads a system colour.
+    let bgr = unsafe { GetSysColor(COLOR_WINDOWFRAME) };
+    ((bgr & 0xFF) << 16) | (bgr & 0xFF00) | ((bgr >> 16) & 0xFF)
+}
+
+/// A single-line edit taller than its font centres one line vertically: the
+/// client area is one line high, with the spare height split evenly above and
+/// below. A multi-line edit keeps its whole client area.
+#[test]
+fn single_line_text_is_centred_vertically() {
+    let Some(passed) = check("win32ui.edit.vcenter", |ui| {
+        let Ok(single) = Edit::single_line(ui) else {
+            return false;
+        };
+        let Ok(multi) = Edit::multi_line(ui) else {
+            return false;
+        };
+        ui.set_layout(
+            Layout::column()
+                .item(single.height(dip(40.0)))
+                .item(multi.height(dip(80.0))),
+        );
+        let mut ok = true;
+
+        let line = font_line_height(single.control().hwnd());
+        let (top, height, bottom) = vertical_geometry(single.control().hwnd());
+        ok &= line > 0 && height == line;
+        ok &= (top - bottom).abs() <= 1;
+
+        // The border sits at the window's edge and the padding between it
+        // and the line is painted in one (non-border) background colour.
+        let (width, height, pixels) = print_frame(single.control().hwnd());
+        let at = |x: i32, y: i32| pixels[(y * width + x) as usize];
+        let frame = window_frame_pixel();
+        ok &= [
+            at(0, height / 2),
+            at(width / 2, 0),
+            at(width / 2, height - 1),
+        ]
+        .iter()
+        .all(|&pixel| pixel == frame);
+        let (above, below) = (at(width / 2, top - 1), at(width / 2, height - bottom));
+        ok &= above == below && above != frame && above != 0;
+
+        // Only the frame (a border, plus the light theme's client edge) sits
+        // above a multi-line edit's text.
+        let (top, height, _) = vertical_geometry(multi.control().hwnd());
+        ok &= height > 2 * line && top <= 4;
+
+        ok
+    }) else {
+        return;
+    };
+    assert!(passed, "the single-line edit's line is not centred");
+}
