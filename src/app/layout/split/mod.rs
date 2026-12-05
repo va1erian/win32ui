@@ -374,8 +374,8 @@ pub(crate) fn build_divider<M: 'static>(ui: &Ui<M>, node: &SplitNode) -> Option<
             let SplitEvent::Moved(position) = event;
             shared.position.set(Some(position.value()));
             if let Some(core) = core.upgrade() {
+                core.relayout_and_paint();
                 let ui = Ui::new(core);
-                ui.relayout();
                 if let Some(msg) = mapper.as_ref().and_then(|f| f(position)) {
                     ui.emit(msg);
                 }
