@@ -75,11 +75,15 @@ impl<M: 'static> Edit<M> {
     fn create(ui: &mut Ui<M>, extra_style: u32, lines: i32, multiline: bool) -> Result<Edit<M>> {
         let dpi = ui.dpi();
         let parent = ui.hwnd();
-        let style = style::WS_CHILD
-            | style::WS_VISIBLE
-            | style::WS_TABSTOP
-            | style::WS_BORDER
-            | extra_style;
+        let style = style::WS_CHILD | style::WS_VISIBLE | style::WS_TABSTOP | extra_style;
+        // A single-line edit's border is drawn by its centring subclass
+        // (`sys::edit_center`), outside the client area the themed edit would
+        // otherwise draw it in.
+        let style = if multiline {
+            style | style::WS_BORDER
+        } else {
+            style
+        };
         let ex_style = if multiline {
             style::WS_EX_CLIENTEDGE
         } else {
@@ -94,6 +98,13 @@ impl<M: 'static> Edit<M> {
             next_id(),
             Rect::default(),
         )?;
+
+        // A single-line edit draws its text at the top of its client area;
+        // centre that one line vertically in whatever height the layout gives,
+        // inside a border the subclass draws.
+        if !multiline {
+            sys::edit_center::install(hwnd);
+        }
 
         // For multi-line edits, toggle the native client edge based on theme.
         // In dark mode, keep only the thin WS_BORDER to match single-line edits.
