@@ -85,6 +85,9 @@ impl HeaderSubclass {
             unsafe { drop(Box::from_raw(raw)) };
             return None;
         }
+        // The painter fills the whole header at `CDDS_PREPAINT`, so the
+        // header's own (white) erase only ever flashes before it.
+        super::no_erase::install(header);
         Some(HeaderSubclass { listview, raw })
     }
 }
