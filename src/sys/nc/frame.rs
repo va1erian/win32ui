@@ -7,8 +7,8 @@
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_BUTTON_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowRect, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    GetWindowRect, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, IsIconic, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
 };
 
 use crate::geometry::{Point, Rect};
@@ -206,5 +206,19 @@ pub(crate) fn apply_extended_frame(window: Hwnd) -> bool {
         band => super::title_bar_height(window) + band,
     };
     let bottom = crate::window::nc::status_bar(window);
+    // Every resize step re-applies the frame (`WM_NCCALCSIZE`, `WM_SIZE`), but
+    // DWM drops the material surface's content whenever the extension is set,
+    // so a live resize would flash the bare backdrop in the strip and bands.
+    // Only hand DWM an extension that actually changed.
+    let extent = crate::window::nc::FrameExtent {
+        top,
+        bottom,
+        maximized: is_maximized(raw),
+        // SAFETY: `IsIconic` only reads the live handle's state.
+        minimized: unsafe { IsIconic(raw) }.as_bool(),
+    };
+    if !crate::window::nc::swap_frame_extent(window, extent) {
+        return true;
+    }
     crate::sys::dwm::extend_frame(window, top, bottom)
 }

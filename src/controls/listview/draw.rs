@@ -174,10 +174,25 @@ impl<T> ListViewInner<T> {
         // control scrolls horizontally instead.
         let minimum = Dip::new(48.0).to_px(self.dpi).value();
         let each = ((client - fixed) / fills as i32).max(minimum);
-        for (index, column) in self.columns.iter().enumerate() {
-            if column.width == ColumnWidth::Fill {
-                sys::listview::lv_set_column_width(view, index, each);
-            }
+        let stale: Vec<usize> = self
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(index, column)| {
+                column.width == ColumnWidth::Fill
+                    && sys::listview::lv_column_width(view, *index) != each
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if stale.is_empty() {
+            return;
+        }
+        // Each width change scrolls and erases the columns to its right on
+        // screen; during a live resize a frame can be presented mid-way, so
+        // draw nothing until every column is set, then repaint once.
+        let _suspended = sys::redraw::Suspended::new(view);
+        for index in stale {
+            sys::listview::lv_set_column_width(view, index, each);
         }
     }
 

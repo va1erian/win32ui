@@ -168,7 +168,8 @@ unsafe extern "system" fn header_proc(
 /// Implemented by the owner of a list view to restretch `Fill` columns and
 /// react to a scale change.
 pub(crate) trait SizeHandler {
-    /// The list view's client size changed; recompute `Fill` column widths.
+    /// The list view's client size changed; recompute `Fill` column widths
+    /// and repaint the view if any of them changed.
     fn on_size(&self);
 
     /// The list view's effective DPI changed (`WM_DPICHANGED_AFTERPARENT`);
@@ -275,13 +276,13 @@ unsafe extern "system" fn size_proc(
         // this cannot loop back into `WM_SIZE`.
         let data = unsafe { &*(refdata as *const SizeRefdata) };
         data.pending.set(false);
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| data.handler.on_size()));
         // Unlike the old in-`WM_SIZE` restretch, this one can run after the
-        // rows were painted, and `LVM_SETCOLUMNWIDTH` only repaints the strip
-        // a widened column exposes. The rows are owner-drawn with the text
-        // ellipsized to the column, so the widened column's text (left of
-        // that strip) must be repainted too.
-        super::window::invalidate(hwnd_from(hwnd));
+        // rows were painted. The handler repaints the whole view when a width
+        // changed (the owner-drawn text is ellipsized to its column, so more
+        // than the strip a widened column exposes is stale) and leaves it
+        // alone when nothing did, so a live resize does not erase and repaint
+        // every list on every step.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| data.handler.on_size()));
         return LRESULT(0);
     } else if msg == WM_DPICHANGED_AFTERPARENT {
         // SAFETY: `refdata` is the live `SizeRefdata` installed by `install`;
