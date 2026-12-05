@@ -45,6 +45,7 @@ pub(crate) mod message;
 pub(crate) mod monitor;
 pub(crate) mod nc;
 pub(crate) mod no_activate;
+pub(crate) mod no_erase;
 pub(crate) mod proxy;
 pub(crate) mod redraw;
 pub(crate) mod scroll;
