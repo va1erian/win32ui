@@ -141,6 +141,12 @@ impl<M: 'static> Core<M> {
             return false;
         };
         if !state.slider_dragging() && !self.over_top_bar(point) {
+            // Leaving the band for the window's own client area (not a child)
+            // raises no `WM_MOUSELEAVE`: drop the hover so no item keeps it.
+            if state.has_hover() {
+                state.pointer_leave();
+                sys::window::invalidate(self.hwnd.get());
+            }
             return false;
         }
         let event = state.pointer_move(point, sys::dpi::window_dpi(self.hwnd.get()));

@@ -1,5 +1,5 @@
 //! The demo's material top bar: a transport row on the backdrop band, with
-//! icon buttons, a repeat toggle, a seek slider, elapsed/volume labels, a
+//! icon buttons, a repeat toggle, a waveform seek slider, elapsed/volume labels, a
 //! volume slider and a native `Edit` search slot.
 //!
 //! Enabled with `WIN32UI_DEMO_TOP_BAR=1`; only takes effect with
@@ -51,7 +51,10 @@ pub(super) fn build(ui: &mut Ui<Msg>) -> Option<TopBar> {
         TopBarItem::toggle(4u32, Fluent::REPEAT).tooltip("Repeat"),
         // The seek bar expands to take the space between the transport buttons
         // and the right-hand controls (emusic's top bar layout).
-        TopBarItem::slider(SEEK, 42.0, 0.0..=duration).expand(true),
+        // Drawn as the track's overview (a waveform seek bar).
+        TopBarItem::slider(SEEK, 42.0, 0.0..=duration)
+            .waveform(demo_peaks())
+            .expand(true),
         TopBarItem::label(ELAPSED, "0:42"),
         TopBarItem::slider(7u32, 0.7, 0.0..=1.0).width(dip(90.0)),
         // The bar keeps the edit in its slot across resizes, at the edit's
@@ -104,6 +107,28 @@ impl TopBar {
             }
         }
     }
+}
+
+/// A made-up, song-shaped overview: a quiet intro, verses and choruses, and
+/// a fade out.
+fn demo_peaks() -> Vec<f32> {
+    const COUNT: usize = 512;
+    (0..COUNT)
+        .map(|index| {
+            let t = index as f32 / COUNT as f32;
+            let section = match t {
+                t if t < 0.08 => 0.25,
+                t if t < 0.3 => 0.6,
+                t if t < 0.45 => 0.95,
+                t if t < 0.6 => 0.55,
+                t if t < 0.85 => 1.0,
+                _ => (1.0 - t) * 5.0,
+            };
+            // A cheap deterministic flutter, so the shape reads as audio.
+            let flutter = 0.75 + 0.25 * ((index * 7919 % 97) as f32 / 97.0);
+            section * flutter
+        })
+        .collect()
 }
 
 /// Formats seconds as `m:ss`.

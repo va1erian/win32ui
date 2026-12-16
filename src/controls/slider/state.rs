@@ -9,7 +9,7 @@ use super::anim::{Anim, Targets};
 
 /// Space kept free at both ends of the main axis, so the thumb (and its focus
 /// ring) fits inside the window at either extreme.
-pub(super) const END_PADDING: f64 = 12.0;
+pub(crate) const END_PADDING: f64 = 12.0;
 /// How far from the thumb's centre a press still grabs the thumb instead of
 /// jumping to the pointer.
 const THUMB_GRAB_RADIUS: f64 = 12.0;
