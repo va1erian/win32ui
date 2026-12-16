@@ -18,6 +18,7 @@ use crate::geometry::Rect;
 
 use super::layout::{self, Span};
 use super::native::{self, Child};
+use super::waveform::{self, Waveform};
 use super::{DEFAULT_HEIGHT_DIP, TopBarId, TopBarItem, TopBarSpec};
 
 /// A square icon/toggle button's design size.
@@ -62,6 +63,8 @@ pub(super) struct Item {
     pub(super) glyph: Option<Layout>,
     pub(super) text: Option<Layout>,
     pub(super) slider: Option<SliderState>,
+    /// A slider's waveform face (see [`TopBarItem::waveform`]).
+    pub(super) waveform: Option<Waveform>,
     pub(super) width_dip: f32,
     /// A native slot's own height, centred in the band.
     pub(super) height_dip: Option<f32>,
@@ -157,6 +160,7 @@ fn resolve(item: TopBarItem) -> Item {
     let fill = matches!(&spec, TopBarSpec::Spacer { fill: true });
     let height_dip = height.map(|height| height.value());
     let glyph_size = icon_size(height_dip);
+    let mut face = None;
     let (kind, glyph, text, slider, default_width) = match spec {
         TopBarSpec::Icon(glyph) => (
             Kind::Icon,
@@ -172,7 +176,13 @@ fn resolve(item: TopBarItem) -> Item {
             None,
             BUTTON_DIP,
         ),
-        TopBarSpec::Slider { value, min, max } => {
+        TopBarSpec::Slider {
+            value,
+            min,
+            max,
+            waveform,
+        } => {
+            face = waveform.map(Waveform::new);
             let mut state = SliderState::new(min, max);
             state.set_value_quiet(value);
             state.set_enabled(enabled);
@@ -204,6 +214,7 @@ fn resolve(item: TopBarItem) -> Item {
         glyph,
         text,
         slider,
+        waveform: face,
         width_dip,
         height_dip,
         child,
@@ -279,6 +290,12 @@ impl TopBarState {
                         (t, t + control)
                     }
                     Kind::Native => native::slot_span(top_px, height_px, scale, item.height_dip),
+                    Kind::Slider if item.waveform.is_some() => native::slot_span(
+                        top_px,
+                        height_px,
+                        scale,
+                        Some(item.height_dip.unwrap_or(waveform::HEIGHT_DIP)),
+                    ),
                     _ => (top_px as f32, top_px as f32 + height_px as f32),
                 };
                 Rect::new(

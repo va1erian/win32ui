@@ -29,9 +29,11 @@ mod layout;
 mod native;
 mod paint;
 mod state;
+mod waveform;
 
 use std::ops::RangeInclusive;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::app::Ui;
 use crate::controls::AsControl;
@@ -104,8 +106,14 @@ pub(crate) enum TopBarSpec {
     Icon(char),
     /// An icon button with a checked state that raises a toggle.
     Toggle(char),
-    /// A horizontal slider over `(min, max)`, starting at `value`.
-    Slider { value: f64, min: f64, max: f64 },
+    /// A horizontal slider over `(min, max)`, starting at `value`, drawn as
+    /// a waveform overview when `waveform` is set.
+    Slider {
+        value: f64,
+        min: f64,
+        max: f64,
+        waveform: Option<Arc<[f32]>>,
+    },
     /// A text label.
     Label(String),
     /// A fixed or flexible gap.
@@ -168,6 +176,7 @@ impl TopBarItem {
                 value,
                 min: *range.start(),
                 max: *range.end(),
+                waveform: None,
             },
             tooltip: None,
             checked: false,

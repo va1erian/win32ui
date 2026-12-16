@@ -10,6 +10,7 @@ use crate::d2d::{D2dCanvas, PointF, RectF, Rgba};
 use crate::theme::Theme;
 
 use super::state::{Item, Kind, LABEL_PAD_DIP, TopBarState};
+use super::waveform;
 
 /// Corner radius of a button's pill.
 const RADIUS: f32 = 4.0;
@@ -41,6 +42,11 @@ impl TopBarState {
             );
             match item.kind {
                 Kind::Icon | Kind::Toggle => self.paint_button(canvas, item, index, rect, theme),
+                Kind::Slider if item.waveform.is_some() => {
+                    if let Some(slider) = item.slider.as_ref() {
+                        waveform::paint(canvas, item, slider, rect, scale, theme);
+                    }
+                }
                 Kind::Slider => {
                     // `SliderState::draw` draws in widget-local coordinates, so
                     // the row's origin is supplied as a canvas translation and

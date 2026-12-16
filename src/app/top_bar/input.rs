@@ -14,6 +14,7 @@ use crate::message::Key;
 
 use super::TopBarEvent;
 use super::state::{Kind, TopBarState};
+use super::waveform;
 
 impl TopBarState {
     /// The pointer moved to `point`: continues a drag, or updates the hovered
@@ -25,6 +26,7 @@ impl TopBarState {
         }
         let hit = self.hit(point);
         self.set_hover_index(hit);
+        self.track_waveform_hover(hit, point);
         None
     }
 
@@ -45,10 +47,11 @@ impl TopBarState {
             return None;
         }
         let rect = self.rects.borrow()[index];
+        let pos = self.slider_pos(index, point, rect, dpi);
         {
             let mut items = self.items.borrow_mut();
             let slider = items[index].slider.as_mut()?;
-            slider.begin_drag(length_dip(rect, dpi), local_dip(point, rect, dpi));
+            slider.begin_drag(length_dip(rect, dpi), pos);
         }
         self.drain_slider(index, false)
     }
@@ -95,6 +98,7 @@ impl TopBarState {
         if self.dragging_index().is_none() {
             self.pressed.set(None);
             self.set_hover_index(None);
+            self.track_waveform_hover(None, Point::new(0, 0));
         }
     }
 
@@ -164,12 +168,26 @@ impl TopBarState {
 
     /// Continues the drag of the `index`-th slider at `point`.
     fn drag_slider(&self, index: usize, point: Point, rect: Rect, dpi: u32) -> Option<TopBarEvent> {
+        let pos = self.slider_pos(index, point, rect, dpi);
         {
             let mut items = self.items.borrow_mut();
             let slider = items[index].slider.as_mut()?;
-            slider.drag_to(length_dip(rect, dpi), local_dip(point, rect, dpi));
+            slider.drag_to(length_dip(rect, dpi), pos);
         }
         self.drain_slider(index, false)
+    }
+
+    /// Where `point` falls on the `index`-th slider's own axis: the pointer's
+    /// position, or for a waveform face the position mapping to the overview
+    /// column under the pointer.
+    fn slider_pos(&self, index: usize, point: Point, rect: Rect, dpi: u32) -> f64 {
+        let length = length_dip(rect, dpi);
+        let pos = local_dip(point, rect, dpi);
+        if self.items.borrow()[index].waveform.is_some() {
+            waveform::slider_pos(length, pos)
+        } else {
+            pos
+        }
     }
 
     /// Takes the queued change of the `index`-th slider and maps it to a commit
